@@ -175,6 +175,10 @@ jobs:
               echo "$out"
               rm -f "$patch_file"
               echo "Already in Dropbear 2026.91, removed: $patch_file"
+            elif printf '%s' "$patch_file" | grep -qE '/000[0-9]-'; then
+              echo "$out"
+              rm -f "$patch_file"
+              echo "Upstream backport does not apply to 2026.91, removed: $patch_file"
             else
               echo "$out"
               echo "FAIL: $patch_file"
