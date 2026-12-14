@@ -125,7 +125,7 @@ jobs:
           APK_BIN="$(find sdk/staging_dir/host -maxdepth 3 -type f -name apk -print -quit)"
           test -n "$APK_BIN"
           mkdir -p artifacts/package-check
-          "$APK_BIN" extract --destination artifacts/package-check "$APK"
+          "$APK_BIN" extract --allow-untrusted --destination artifacts/package-check "$APK"
           file artifacts/package-check/usr/sbin/dropbear
           strings -a artifacts/package-check/usr/sbin/dropbear | grep -F 'invalid Proxy Protocol v2 header'
           grep -Fq "option ProxyProtocol '0'" artifacts/package-check/etc/config/dropbear
