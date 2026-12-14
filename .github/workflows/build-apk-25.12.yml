@@ -45,10 +45,36 @@ jobs:
         run: |
           python3 -m py_compile realip/scripts/patch_dropbear_ppv2.py realip/scripts/patch_dropbear_uci.py
           cp -r openwrt-src/package/network/services/dropbear sdk/package/dropbear
+          rm -f sdk/package/dropbear/patches/100-pubkey_path.patch \
+                sdk/package/dropbear/patches/160-lto-jobserver.patch
           python3 - <<'PY'
           from pathlib import Path
+          import re
           p = Path("sdk/package/dropbear/Makefile")
           s = p.read_text()
+          s, n = re.subn(r'^PKG_VERSION:=.*$', 'PKG_VERSION:=2026.91', s, count=1, flags=re.M)
+          if n != 1:
+              raise SystemExit('Could not pin PKG_VERSION to 2026.91')
+          s, n = re.subn(r'^PKG_RELEASE:=.*$', 'PKG_RELEASE:=5', s, count=1, flags=re.M)
+          if n != 1:
+              raise SystemExit('Could not set PKG_RELEASE to 5')
+          start = s.find('PKG_SOURCE_URL:=')
+          end = s.find('PKG_HASH:=', start)
+          if start < 0 or end < 0:
+              raise SystemExit('Could not locate Dropbear source URL/hash block')
+          source_url = (
+              'PKG_SOURCE_URL:= \\\n'
+              '\thttps://matt.ucc.asn.au/dropbear/releases/ \\\n'
+              '\thttps://dropbear.nl/mirror/releases/\n'
+          )
+          s = s[:start] + source_url + s[end:]
+          s, n = re.subn(
+              r'^PKG_HASH:=.*$',
+              'PKG_HASH:=defa924475abf6bc1e74abc00173e46bfdc804bd47caafa14f5a4ef0cc76da34',
+              s, count=1, flags=re.M
+          )
+          if n != 1:
+              raise SystemExit('Could not pin Dropbear 2026.91 tarball hash')
           anchor_opt = 'DB_OPT_COMMON = \\\n'
           if 'DROPBEAR_REEXEC,0' not in s:
               if anchor_opt not in s:
@@ -80,9 +106,10 @@ jobs:
         working-directory: sdk
         run: |
           cat >> .config <<'EOF'
-          CONFIG_PACKAGE_dropbear=m
+          CONFIG_PACKAGE_dropbear=y
           EOF
           make defconfig
+          grep -qx 'CONFIG_PACKAGE_dropbear=y' .config
           grep -qx 'CONFIG_USE_APK=y' .config
           grep -qx 'CONFIG_TARGET_ARCH_PACKAGES="aarch64_cortex-a53"' .config
           make package/dropbear/compile V=s -j"$(nproc)"
