@@ -68,7 +68,13 @@ jobs:
           print("PPv2 hook injected; SDK package version and patches unchanged")
           PY
           grep -E '^PKG_(VERSION|RELEASE)' sdk/package/dropbear/Makefile
-          python3 realip/scripts/patch_dropbear_uci.py sdk
+          printf "\toption Interface 'lan'\n" >> sdk/package/dropbear/files/dropbear.config
+          UCI_ROOT="$(mktemp -d)"
+          mkdir -p "$UCI_ROOT/package/network/services"
+          ln -s "$PWD/sdk/package/dropbear" "$UCI_ROOT/package/network/services/dropbear"
+          python3 realip/scripts/patch_dropbear_uci.py "$UCI_ROOT"
+          sed -i "/^\toption Interface 'lan'$/d" sdk/package/dropbear/files/dropbear.config
+          grep -Fq "option ProxyProtocol '0'" sdk/package/dropbear/files/dropbear.config
 
       - name: Build dropbear APK with SDK
         working-directory: sdk
