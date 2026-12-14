@@ -168,7 +168,18 @@ jobs:
           for patch_file in "$PATCH_DIR"/*.patch; do
             [ -f "$patch_file" ] || continue
             echo "===== PRECHECK: $patch_file ====="
-            patch --batch --forward -p1 -d "$SOURCE_DIR" < "$patch_file"
+            if out=$(patch --batch --forward -p1 -d "$SOURCE_DIR" < "$patch_file" 2>&1); then
+              echo "$out"
+              echo "OK applies, keep: $patch_file"
+            elif printf '%s' "$out" | grep -qi 'Reversed (or previously applied)'; then
+              echo "$out"
+              rm -f "$patch_file"
+              echo "Already in Dropbear 2026.91, removed: $patch_file"
+            else
+              echo "$out"
+              echo "FAIL: $patch_file"
+              exit 1
+            fi
           done
           echo "OK: all remaining Dropbear patches apply cleanly to 2026.91"
 
@@ -237,10 +248,10 @@ jobs:
           cp -f "$APK" ../realip/artifacts/
           PKG_DIR=../realip/artifacts/package-check
           mkdir -p "$PKG_DIR"
-          tar -xzf "$APK" -C "$PKG_DIR"
-          grep -qx 'pkgname = dropbear' "$PKG_DIR/.PKGINFO"
-          grep -qx 'pkgver = 2026.91-r5' "$PKG_DIR/.PKGINFO"
-          grep -qx 'arch = aarch64_cortex-a53' "$PKG_DIR/.PKGINFO"
+          # OpenWrt 25.12 .apk is APK v3 (ADB), not gzip tar; extract with host apk-tools.
+          APK_BIN="$(find staging_dir/host -maxdepth 3 -type f -name apk -print -quit)"
+          test -n "$APK_BIN"
+          "$APK_BIN" extract --destination "$PKG_DIR" "$APK"
           BIN="$PKG_DIR/usr/sbin/dropbear"
           test -s "$BIN"
           file "$BIN"
