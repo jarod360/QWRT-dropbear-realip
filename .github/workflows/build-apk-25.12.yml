@@ -1,0 +1,279 @@
+name: Build Dropbear PPv2 APK (OpenWrt 25.12)
+
+on:
+  push:
+    branches: [main, 'feat/realip-disabled-by-default']
+    paths:
+      - ".github/workflows/**"
+      - "scripts/**"
+      - "README.md"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout ImmortalWrt 25.12 build system
+        uses: actions/checkout@v4
+        with:
+          repository: immortalwrt/immortalwrt
+          ref: openwrt-25.12
+          path: openwrt
+
+      - name: Checkout this project
+        uses: actions/checkout@v4
+        with:
+          path: realip
+
+      - name: Validate PPv2 and UCI patch script syntax
+        run: python3 -m py_compile realip/scripts/patch_dropbear_ppv2.py realip/scripts/patch_dropbear_uci.py
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang flex bison g++ gawk gcc-multilib g++-multilib gettext git libncurses-dev libssl-dev python3 python3-setuptools rsync unzip zlib1g-dev file wget
+
+      - name: Pin Dropbear source and inject PPv2 Build/Prepare hook
+        working-directory: openwrt
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          p = Path('package/network/services/dropbear/Makefile')
+          s = p.read_text()
+
+          s, n = re.subn(r'^PKG_VERSION:=.*$', 'PKG_VERSION:=2026.91', s, count=1, flags=re.M)
+          if n != 1:
+              raise SystemExit('Could not pin PKG_VERSION to 2026.91')
+          s, n = re.subn(r'^PKG_RELEASE:=.*$', 'PKG_RELEASE:=5', s, count=1, flags=re.M)
+          if n != 1:
+              raise SystemExit('Could not set PKG_RELEASE to 5')
+
+          start = s.find('PKG_SOURCE_URL:=')
+          end = s.find('PKG_HASH:=', start)
+          if start < 0 or end < 0:
+              raise SystemExit('Could not locate Dropbear source URL/hash block')
+          source_url = (
+              'PKG_SOURCE_URL:= \\\n'
+              '\thttps://matt.ucc.asn.au/dropbear/releases/ \\\n'
+              '\thttps://dropbear.nl/mirror/releases/\n'
+          )
+          s = s[:start] + source_url + s[end:]
+          s, n = re.subn(
+              r'^PKG_HASH:=.*$',
+              'PKG_HASH:=defa924475abf6bc1e74abc00173e46bfdc804bd47caafa14f5a4ef0cc76da34',
+              s, count=1, flags=re.M
+          )
+          if n != 1:
+              raise SystemExit('Could not pin Dropbear 2026.91 tarball hash')
+
+          option_anchor = 'DB_OPT_COMMON = \\\n'
+          if 'DROPBEAR_REEXEC,0' not in s:
+              if option_anchor not in s:
+                  raise SystemExit('Could not find DB_OPT_COMMON in Dropbear Makefile')
+              s = s.replace(option_anchor, option_anchor + '\tDROPBEAR_REEXEC,0 \\\n', 1)
+
+          anchor = '$(eval $(call BuildPackage,dropbear))'
+          hook = (
+              'define Build/Prepare\n'
+              '\t$(call Build/Prepare/Default)\n'
+              '\tpython3 $(TOPDIR)/../realip/scripts/patch_dropbear_ppv2.py "$(PKG_BUILD_DIR)"\n'
+              'endef\n\n'
+          )
+          if 'patch_dropbear_ppv2.py' not in s:
+              if anchor not in s:
+                  raise SystemExit('Could not find dropbear BuildPackage anchor')
+              s = s.replace(anchor, hook + anchor, 1)
+
+          if 'PKG_VERSION:=2026.91' not in s or 'PKG_RELEASE:=5' not in s:
+              raise SystemExit('Version pin verification failed')
+          if 'PKG_HASH:=defa924475abf6bc1e74abc00173e46bfdc804bd47caafa14f5a4ef0cc76da34' not in s:
+              raise SystemExit('Source hash verification failed')
+          obsolete_upstream_patches = [
+              Path('package/network/services/dropbear/patches/001-Drop-privileges-after-user-authentication.patch'),
+              Path('package/network/services/dropbear/patches/002-Remove-return-code-from-login_login.patch'),
+              Path('package/network/services/dropbear/patches/003-Retain-utmp-saved-group-when-dropping-privileges.patch'),
+              Path('package/network/services/dropbear/patches/004-Limit-rekey-to-current-hostkey-type.patch'),
+              Path('package/network/services/dropbear/patches/005-Restore-seteuid-for-authorized_keys.patch'),
+              Path('package/network/services/dropbear/patches/006-scp-CVE-2019-6111-fix.patch'),
+          ]
+          for patch in obsolete_upstream_patches:
+              if patch.exists():
+                  patch.unlink()
+                  print(f'Removed obsolete backport already present in Dropbear 2026.91: {patch}')
+              else:
+                  print(f'Obsolete backport already absent: {patch}')
+
+          legacy_pubkey_patch = Path('package/network/services/dropbear/patches/100-pubkey_path.patch')
+          if legacy_pubkey_patch.exists():
+              legacy_pubkey_patch.unlink()
+              print('Removed legacy pubkey-path patch; its /etc/dropbear root-key behavior is ported into patch_dropbear_ppv2.py')
+          if any(patch.exists() for patch in obsolete_upstream_patches) or legacy_pubkey_patch.exists():
+              raise SystemExit('Legacy patches must not be applied to Dropbear 2026.91')
+          if 'DROPBEAR_REEXEC,0' not in s or 'patch_dropbear_ppv2.py' not in s:
+              raise SystemExit('PPv2/re-exec package hook verification failed')
+
+          p.write_text(s)
+          print('Pinned Dropbear 2026.91-r5, verified source hash, disabled re-exec, and installed PPv2 prepare hook.')
+          PY
+
+      - name: Add UCI-configurable trusted proxy list
+        run: python3 realip/scripts/patch_dropbear_uci.py openwrt
+
+      - name: Configure qualcommax/ipq807x package architecture
+        working-directory: openwrt
+        run: |
+          cat > .config <<'EOF'
+          CONFIG_TARGET_qualcommax=y
+          CONFIG_TARGET_qualcommax_ipq807x=y
+          # OpenWrt 25.12+ uses apk as package manager; build .apk packages.
+          CONFIG_USE_APK=y
+          CONFIG_PACKAGE_dropbear=y
+          EOF
+          make defconfig
+          echo "===== target and architecture ====="
+          grep -E '^CONFIG_TARGET_(qualcommax|qualcommax_ipq807x|ARCH_PACKAGES)=' .config
+          grep -qx 'CONFIG_TARGET_qualcommax=y' .config
+          grep -qx 'CONFIG_TARGET_qualcommax_ipq807x=y' .config
+          grep -qx 'CONFIG_TARGET_ARCH_PACKAGES="aarch64_cortex-a53"' .config
+          grep -qx 'CONFIG_USE_APK=y' .config
+          grep -qx 'CONFIG_PACKAGE_dropbear=y' .config
+
+      - name: Download sources
+        working-directory: openwrt
+        run: make package/network/services/dropbear/download -j4
+
+      - name: Preflight every remaining Dropbear patch
+        working-directory: openwrt
+        run: |
+          set -eu
+          PATCH_DIR="package/network/services/dropbear/patches"
+          SOURCE_ARCHIVE="dl/dropbear-2026.91.tar.bz2"
+          test -s "$SOURCE_ARCHIVE"
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+          tar -xjf "$SOURCE_ARCHIVE" -C "$TMP_DIR"
+          SOURCE_DIR="$TMP_DIR/dropbear-2026.91"
+          test -d "$SOURCE_DIR"
+
+          echo "===== Validate every remaining patch in package application order ====="
+          for patch_file in "$PATCH_DIR"/*.patch; do
+            [ -f "$patch_file" ] || continue
+            echo "===== PRECHECK: $patch_file ====="
+            patch --batch --forward -p1 -d "$SOURCE_DIR" < "$patch_file"
+          done
+          echo "OK: all remaining Dropbear patches apply cleanly to 2026.91"
+
+      - name: Build host tools
+        working-directory: openwrt
+        run: |
+          set -o pipefail
+          make tools/install -j2 V=s 2>&1 | tee ../realip/artifacts-host-tools.log
+
+      - name: Build target toolchain
+        working-directory: openwrt
+        run: |
+          set -o pipefail
+          make toolchain/install -j1 V=s 2>&1 | tee ../realip/artifacts-toolchain.log
+
+      - name: Prepare, patch, and compile Dropbear once
+        working-directory: openwrt
+        run: |
+          set -o pipefail
+          mkdir -p ../realip/artifacts
+          make package/network/services/dropbear/prepare V=s -j1 2>&1 | tee ../realip/artifacts/prepare.log
+
+          SOURCE_DIR="$(find build_dir -type d -name 'dropbear-2026.91' -print -quit)"
+          test -n "$SOURCE_DIR"
+          echo "Dropbear source directory: $SOURCE_DIR"
+
+          python3 ../realip/scripts/patch_dropbear_ppv2.py "$SOURCE_DIR"
+
+          make package/network/services/dropbear/configure V=s -j1
+
+          SOURCE_DIR="$(find build_dir -type d -name 'dropbear-2026.91' -print -quit)"
+          test -n "$SOURCE_DIR"
+          test -s "$SOURCE_DIR/localoptions.h"
+
+          echo "===== verify compile options before compile ====="
+          grep -Fqx '#define DROPBEAR_REEXEC 0' "$SOURCE_DIR/localoptions.h"
+          echo "OK: DROPBEAR_REEXEC=0"
+
+          echo "===== verify all PPv2 source integration before compile ====="
+          grep -q 'qwrt_pp2_is_trusted_proxy' "$SOURCE_DIR/src/svr-main.c"
+          grep -q 'qwrt_pp2_match_cidr' "$SOURCE_DIR/src/svr-main.c"
+          grep -q '/var/run/dropbear-ppv2-trusted' "$SOURCE_DIR/src/svr-main.c"
+          grep -q 'qwrt_pp2_parse(childsock' "$SOURCE_DIR/src/svr-main.c"
+          grep -q 'svr_get_remote_address' "$SOURCE_DIR/src/svr-session.c"
+          grep -q 'svr_get_remote_address' "$SOURCE_DIR/src/svr-chansession.c"
+          grep -q 'QWRT root authorized_keys path' "$SOURCE_DIR/src/svr-authpubkey.c"
+          echo "OK: all PPv2 source hooks and root authorized_keys compatibility are present"
+
+          set -o pipefail
+          make package/network/services/dropbear/compile V=s -j1 2>&1 | tee ../realip/artifacts/build.log
+
+      - name: Verify APK metadata, ELF, PPv2 code, and disabled defaults
+        working-directory: openwrt
+        run: |
+          set -eu
+          mkdir -p ../realip/artifacts
+          echo "===== locate generated Dropbear APK ====="
+          find bin -type f -name 'dropbear*.apk' -print
+          APK="$(find bin -type f -name 'dropbear-2026.91-r5*.apk' -print -quit)"
+          if [ -z "$APK" ]; then
+            echo "ERROR: Dropbear 2026.91-r5 APK was not found."
+            find bin -type f -iname '*dropbear*' -print 2>/dev/null
+            exit 1
+          fi
+          echo "Found package: $APK"
+          cp -f "$APK" ../realip/artifacts/
+          PKG_DIR=../realip/artifacts/package-check
+          mkdir -p "$PKG_DIR"
+          tar -xzf "$APK" -C "$PKG_DIR"
+          grep -qx 'pkgname = dropbear' "$PKG_DIR/.PKGINFO"
+          grep -qx 'pkgver = 2026.91-r5' "$PKG_DIR/.PKGINFO"
+          grep -qx 'arch = aarch64_cortex-a53' "$PKG_DIR/.PKGINFO"
+          BIN="$PKG_DIR/usr/sbin/dropbear"
+          test -s "$BIN"
+          file "$BIN"
+          readelf -h "$BIN" | grep -q 'AArch64'
+          strings -a "$BIN" | grep -F 'invalid Proxy Protocol v2 header'
+          strings -a "$BIN" | grep -F '/var/run/dropbear-ppv2-trusted'
+          grep -Fq "option ProxyProtocol '0'" "$PKG_DIR/etc/config/dropbear"
+          grep -Fq "ProxyProtocol:bool:0" "$PKG_DIR/etc/init.d/dropbear"
+          grep -Fq 'config_get_bool enabled "$1" ProxyProtocol 0' "$PKG_DIR/etc/init.d/dropbear"
+          echo "OK: APK contains disabled-by-default PPv2 config and init script"
+          sha256sum ../realip/artifacts/*.apk "$BIN"
+
+      - name: Upload package and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dropbear-ppv2-apk-25.12-aarch64-cortex-a53
+          path: |
+            realip/artifacts/*.apk
+            realip/artifacts/*.log
+            realip/artifacts/package-check/usr/sbin/dropbear
+            realip/artifacts-host-tools.log
+            realip/artifacts-toolchain.log
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Publish release with APK package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          TAG="dropbear-ppv2-25.12-apk-r${GITHUB_RUN_NUMBER}"
+          gh release create "$TAG" realip/artifacts/*.apk \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Dropbear PPv2 APK for OpenWrt 25.12+ ($TAG)" \
+            --notes "Dropbear 2026.91-r5 with Proxy Protocol v2 trusted-proxy support (disabled by default), built against ImmortalWrt openwrt-25.12 (aarch64_cortex-a53, .apk). Install: apk add --allow-untrusted ./<file>.apk"
