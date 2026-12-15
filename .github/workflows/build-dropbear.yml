@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -50,9 +50,9 @@ jobs:
           p = Path('package/network/services/dropbear/Makefile')
           s = p.read_text()
 
-          s, n = re.subn(r'^PKG_VERSION:=.*$', 'PKG_VERSION:=2026.91', s, count=1, flags=re.M)
+          s, n = re.subn(r'^PKG_VERSION:=.*$', 'PKG_VERSION:=2026.95', s, count=1, flags=re.M)
           if n != 1:
-              raise SystemExit('Could not pin PKG_VERSION to 2026.91')
+              raise SystemExit('Could not pin PKG_VERSION to 2026.95')
           s, n = re.subn(r'^PKG_RELEASE:=.*$', 'PKG_RELEASE:=5', s, count=1, flags=re.M)
           if n != 1:
               raise SystemExit('Could not set PKG_RELEASE to 5')
@@ -69,11 +69,11 @@ jobs:
           s = s[:start] + source_url + s[end:]
           s, n = re.subn(
               r'^PKG_HASH:=.*$',
-              'PKG_HASH:=defa924475abf6bc1e74abc00173e46bfdc804bd47caafa14f5a4ef0cc76da34',
+              'PKG_HASH:=931b8ed5e8f5493951af656bf0e52164e7cc49a073f8942fabb580472680ad36',
               s, count=1, flags=re.M
           )
           if n != 1:
-              raise SystemExit('Could not pin Dropbear 2026.91 tarball hash')
+              raise SystemExit('Could not pin Dropbear 2026.95 tarball hash')
 
           # Keep ImmortalWrt's existing compile options; only disable its
           # Linux re-exec optimization so PPv2 metadata survives into session.
@@ -95,13 +95,13 @@ jobs:
                   raise SystemExit('Could not find dropbear BuildPackage anchor')
               s = s.replace(anchor, hook + anchor, 1)
 
-          if 'PKG_VERSION:=2026.91' not in s or 'PKG_RELEASE:=5' not in s:
+          if 'PKG_VERSION:=2026.95' not in s or 'PKG_RELEASE:=5' not in s:
               raise SystemExit('Version pin verification failed')
-          if 'PKG_HASH:=defa924475abf6bc1e74abc00173e46bfdc804bd47caafa14f5a4ef0cc76da34' not in s:
+          if 'PKG_HASH:=931b8ed5e8f5493951af656bf0e52164e7cc49a073f8942fabb580472680ad36' not in s:
               raise SystemExit('Source hash verification failed')
-          # These ImmortalWrt patches are obsolete for upstream Dropbear 2026.91:
+          # These ImmortalWrt patches are obsolete for upstream Dropbear 2026.95:
           # 001-005 are already integrated upstream; 006's CVE-2019-6111
-          # protection is also present in 2026.91 with a newer implementation.
+          # protection is also present in 2026.95 with a newer implementation.
           # Reapplying these older patches fails because their hunks are obsolete.
           obsolete_upstream_patches = [
               Path('package/network/services/dropbear/patches/001-Drop-privileges-after-user-authentication.patch'),
@@ -114,21 +114,27 @@ jobs:
           for patch in obsolete_upstream_patches:
               if patch.exists():
                   patch.unlink()
-                  print(f'Removed obsolete backport already present in Dropbear 2026.91: {patch}')
+                  print(f'Removed obsolete backport already present in Dropbear 2026.95: {patch}')
               else:
                   print(f'Obsolete backport already absent: {patch}')
 
+          # 160-lto-jobserver no longer applies to 2026.95 (Makefile.in changed);
+          # compile runs -j1, so jobserver prefix is not needed. APK build drops it too.
+          lto_patch = Path('package/network/services/dropbear/patches/160-lto-jobserver.patch')
+          if lto_patch.exists():
+              lto_patch.unlink()
+              print('Removed 160-lto-jobserver patch (does not apply to 2026.95)')
           legacy_pubkey_patch = Path('package/network/services/dropbear/patches/100-pubkey_path.patch')
           if legacy_pubkey_patch.exists():
               legacy_pubkey_patch.unlink()
               print('Removed legacy pubkey-path patch; its /etc/dropbear root-key behavior is ported into patch_dropbear_ppv2.py')
           if any(patch.exists() for patch in obsolete_upstream_patches) or legacy_pubkey_patch.exists():
-              raise SystemExit('Legacy patches must not be applied to Dropbear 2026.91')
+              raise SystemExit('Legacy patches must not be applied to Dropbear 2026.95')
           if 'DROPBEAR_REEXEC,0' not in s or 'patch_dropbear_ppv2.py' not in s:
               raise SystemExit('PPv2/re-exec package hook verification failed')
 
           p.write_text(s)
-          print('Pinned Dropbear 2026.91-r5, verified source hash, disabled re-exec, and installed PPv2 prepare hook.')
+          print('Pinned Dropbear 2026.95-r5, verified source hash, disabled re-exec, and installed PPv2 prepare hook.')
           PY
 
       - name: Add UCI-configurable trusted proxy list
@@ -159,12 +165,12 @@ jobs:
         run: |
           set -eu
           PATCH_DIR="package/network/services/dropbear/patches"
-          SOURCE_ARCHIVE="dl/dropbear-2026.91.tar.bz2"
+          SOURCE_ARCHIVE="dl/dropbear-2026.95.tar.bz2"
           test -s "$SOURCE_ARCHIVE"
           TMP_DIR="$(mktemp -d)"
           trap 'rm -rf "$TMP_DIR"' EXIT
           tar -xjf "$SOURCE_ARCHIVE" -C "$TMP_DIR"
-          SOURCE_DIR="$TMP_DIR/dropbear-2026.91"
+          SOURCE_DIR="$TMP_DIR/dropbear-2026.95"
           test -d "$SOURCE_DIR"
 
           echo "===== Validate every remaining patch in package application order ====="
@@ -173,7 +179,7 @@ jobs:
             echo "===== PRECHECK: $patch_file ====="
             patch --batch --forward -p1 -d "$SOURCE_DIR" < "$patch_file"
           done
-          echo "OK: all remaining Dropbear patches apply cleanly to 2026.91"
+          echo "OK: all remaining Dropbear patches apply cleanly to 2026.95"
 
       - name: Build host tools
         working-directory: openwrt
@@ -194,7 +200,7 @@ jobs:
           mkdir -p ../realip/artifacts
           make package/network/services/dropbear/prepare V=s -j1 2>&1 | tee ../realip/artifacts/prepare.log
 
-          SOURCE_DIR="$(find build_dir -type d -name 'dropbear-2026.91' -print -quit)"
+          SOURCE_DIR="$(find build_dir -type d -name 'dropbear-2026.95' -print -quit)"
           test -n "$SOURCE_DIR"
           echo "Dropbear source directory: $SOURCE_DIR"
 
@@ -204,7 +210,7 @@ jobs:
           # Configure separately so source-level checks run before compile.
           make package/network/services/dropbear/configure V=s -j1
 
-          SOURCE_DIR="$(find build_dir -type d -name 'dropbear-2026.91' -print -quit)"
+          SOURCE_DIR="$(find build_dir -type d -name 'dropbear-2026.95' -print -quit)"
           test -n "$SOURCE_DIR"
           test -s "$SOURCE_DIR/localoptions.h"
 
@@ -235,9 +241,9 @@ jobs:
           # not bin/packages (which is reserved for feed packages).
           find bin/targets -type f -name 'dropbear*.ipk' -print
 
-          IPK="$(find bin/targets -type f -name 'dropbear_2026.91-r5_*.ipk' -print -quit)"
+          IPK="$(find bin/targets -type f -name 'dropbear_2026.95-r5_*.ipk' -print -quit)"
           if [ -z "$IPK" ]; then
-            echo "ERROR: Dropbear 2026.91-r5 IPK was not found."
+            echo "ERROR: Dropbear 2026.95-r5 IPK was not found."
             echo "===== package output directories ====="
             find bin -maxdepth 6 -type d -print 2>/dev/null | sort
             echo "===== all generated Dropbear packages ====="
@@ -253,7 +259,7 @@ jobs:
           CONTROL="$(tar -xzOf "$IPK" ./control.tar.gz | tar -xzOf - ./control)"
           printf '%s\n' "$CONTROL" | grep -E '^(Package|Version|Architecture|Depends):'
           printf '%s\n' "$CONTROL" | grep -qx 'Architecture: aarch64_cortex-a53'
-          printf '%s\n' "$CONTROL" | grep -Eq '^Version: 2026\.91-r5$'
+          printf '%s\n' "$CONTROL" | grep -Eq '^Version: 2026\.95-r5$'
 
           echo "===== extract package files ====="
           tar -xzOf "$IPK" ./data.tar.gz | tar -xz -C ../realip/artifacts/ -f -
@@ -290,3 +296,13 @@ jobs:
             realip/artifacts-toolchain.log
           if-no-files-found: warn
           retention-days: 30
+      - name: Publish release with IPK package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          TAG="dropbear-ppv2-ipk-2026.95-r${GITHUB_RUN_NUMBER}"
+          gh release create "$TAG" realip/artifacts/*.ipk \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Dropbear 2026.95 PPv2 IPK ($TAG)" \
+            --notes "Dropbear 2026.95 (fixes CVE-2026-146431) with Proxy Protocol v2 trusted-proxy support (disabled by default), ImmortalWrt 24.10.6, aarch64_cortex-a53, .ipk. Install: opkg install ./<file>.ipk"
