@@ -52,9 +52,9 @@ jobs:
           import re
           p = Path("sdk/package/dropbear/Makefile")
           s = p.read_text()
-          s, n = re.subn(r'^PKG_VERSION:=.*$', 'PKG_VERSION:=2026.91', s, count=1, flags=re.M)
+          s, n = re.subn(r'^PKG_VERSION:=.*$', 'PKG_VERSION:=2026.95', s, count=1, flags=re.M)
           if n != 1:
-              raise SystemExit('Could not pin PKG_VERSION to 2026.91')
+              raise SystemExit('Could not pin PKG_VERSION to 2026.95')
           s, n = re.subn(r'^PKG_RELEASE:=.*$', 'PKG_RELEASE:=5', s, count=1, flags=re.M)
           if n != 1:
               raise SystemExit('Could not set PKG_RELEASE to 5')
@@ -70,11 +70,11 @@ jobs:
           s = s[:start] + source_url + s[end:]
           s, n = re.subn(
               r'^PKG_HASH:=.*$',
-              'PKG_HASH:=defa924475abf6bc1e74abc00173e46bfdc804bd47caafa14f5a4ef0cc76da34',
+              'PKG_HASH:=931b8ed5e8f5493951af656bf0e52164e7cc49a073f8942fabb580472680ad36',
               s, count=1, flags=re.M
           )
           if n != 1:
-              raise SystemExit('Could not pin Dropbear 2026.91 tarball hash')
+              raise SystemExit('Could not pin Dropbear 2026.95 tarball hash')
           anchor_opt = 'DB_OPT_COMMON = \\\n'
           if 'DROPBEAR_REEXEC,0' not in s:
               if anchor_opt not in s:
@@ -140,4 +140,4 @@ jobs:
           gh release create "$TAG" artifacts/*.apk \
             --repo "$GITHUB_REPOSITORY" \
             --title "Dropbear PPv2 APK for OpenWrt 25.12+ ($TAG)" \
-            --notes "Dropbear with Proxy Protocol v2 trusted-proxy support (disabled by default), built with OpenWrt 25.12 SDK (aarch64_cortex-a53, .apk). Install: apk add --allow-untrusted ./<file>.apk"
+            --notes "Dropbear 2026.95 (fixes CVE-2026-146431) with Proxy Protocol v2 trusted-proxy support (disabled by default), built with OpenWrt 25.12 SDK (aarch64_cortex-a53, .apk). Install: apk add --allow-untrusted ./<file>.apk"
